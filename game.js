@@ -9,6 +9,12 @@ const CW = GRID_W + OX * 2;
 const CH = GRID_H + OY + 40;
 const TYPES = 6;
 const COLORS = ['#4fc3f7', '#ef5350', '#66bb6a', '#fdd835', '#ff9800', '#bdbdbd'];
+const LEVEL_GOALS = [
+    null,
+    { pieces: { 3: 10, 2: 15, 1: 10 } },
+    { pieces: { 0: 12, 4: 10, 5: 8 } },
+    { pieces: { 1: 12, 2: 12, 0: 12, 3: 8 } }
+];
 const LERP = 0.18;
 const SETTLE = 0.5;
 
@@ -198,6 +204,32 @@ class Board {
         this.grid[r2][c2] = a;
     }
 
+    swapGrid(r1, c1, r2, c2) {
+        const tmp = this.grid[r1][c1];
+        this.grid[r1][c1] = this.grid[r2][c2];
+        this.grid[r2][c2] = tmp;
+    }
+
+    hasValidMove() {
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS - 1; c++) {
+                this.swapGrid(r, c, r, c + 1);
+                const ok = this.matches().length > 0;
+                this.swapGrid(r, c, r, c + 1);
+                if (ok) return true;
+            }
+        }
+        for (let r = 0; r < ROWS - 1; r++) {
+            for (let c = 0; c < COLS; c++) {
+                this.swapGrid(r, c, r + 1, c);
+                const ok = this.matches().length > 0;
+                this.swapGrid(r, c, r + 1, c);
+                if (ok) return true;
+            }
+        }
+        return false;
+    }
+
     isSettled() {
         for (let r = 0; r < ROWS; r++) {
             for (let c = 0; c < COLS; c++) {
@@ -271,34 +303,14 @@ class Game {
         this.board = null;
         this.particles = [];
         this.particleImg = null;
-    }
-
-    load(assets) {
-        let loaded = 0;
-        const check = () => {
-            loaded++;
-            if (loaded === TYPES + 1) this.start();
-        };
-        this.particleImg = new Image();
-        this.particleImg.src = 'assets/particleWhite_7.png';
-        this.particleImg.onload = check;
-        for (let i = 0; i < TYPES; i++) {
-            const img = new Image();
-            img.src = assets[i];
-            img.onload = check;
-            this.images.push(img);
+        this.particleYellow = null;
+        this.level = 1;
+        this.score = 0;
+        this.sel = null;
+        this.messageText = '';
+        this.messageTimer = 0;
+            return;
         }
-    }
-
-    start() {
-        this.board = new Board(this.images);
-        this.board.create();
-        this.state = 'idle';
-        this.loop();
-        this.canvas.addEventListener('click', (e) => this.click(e));
-    }
-
-    click(e) {
         if (this.state !== 'idle' && this.state !== 'selected') return;
         const rect = this.canvas.getBoundingClientRect();
         const sx = (e.clientX - rect.left) * (CW / rect.width);
@@ -307,6 +319,9 @@ class Game {
         const r = Math.floor((sy - OY) / CELL);
         if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
         if (!this.board.get(r, c) || !this.board.get(r, c).alive) return;
+
+        this.clickSound.currentTime = 0;
+        this.clickSound.play();
 
         if (this.sel === null) {
             this.sel = { r, c };
@@ -330,6 +345,59 @@ class Game {
         }
     }
 
+    countMatched(matches) {
+        const goals = LEVEL_GOALS[this.level].pieces;
+        for (const { r, c } of matches) {
+            const type = this.board.grid[r][c].type;
+            if (goals.hasOwnProperty(type) && (this.collected[type] || 0) < goals[type]) {
+                this.collected[type] = (this.collected[type] || 0) + 1;
+            }
+        }
+        this.updateGoalUI();
+    }
+
+    checkLevelComplete() {
+        const goals = LEVEL_GOALS[this.level].pieces;
+        for (const type of Object.keys(goals).map(Number)) {
+            if ((this.collected[type] || 0) < goals[type]) return;
+        }
+        this.state = 'level-complete';
+        this.switchSound.currentTime = 0;
+        this.switchSound.play();
+        this.messageText = 'Уровень ' + this.level + ' пройден!';
+        this.messageTimer = 90;
+    }
+
+    resetLevel() {
+        this.board = new Board(this.images);
+        this.board.create();
+        this.initLevel();
+        this.sel = null;
+        this.state = 'idle';
+    }
+
+    nextLevel() {
+        this.level++;
+        this.collected = {};
+        this.sel = null;
+        this.particles = [];
+        if (this.level > 3) {
+            this.state = 'victory';
+            this.jingleSound.currentTime = 0;
+            this.jingleSound.play();
+            this.messageText = 'Поздравляем! Ты молодец!';
+            this.messageTimer = -1;
+            return;
+        }
+        this.messageText = '';
+        this.score = 0;
+        document.getElementById('score-val').textContent = '0';
+        this.board = new Board(this.images);
+        this.board.create();
+        this.initLevel();
+        this.state = 'idle';
+    }
+
     spawnParticles(matches) {
         for (const { r, c } of matches) {
             const cx = OX + c * CELL + CELL / 2;
@@ -347,15 +415,35 @@ class Game {
             if (this.particles[i].dead) this.particles.splice(i, 1);
         }
 
+        if (this.state === 'level-complete') {
+            this.messageTimer--;
+            if (this.messageTimer <= 0) this.nextLevel();
+            return;
+        }
+
+        if (this.state === 'victory') {
+            if (Math.random() < 0.4) {
+                const cx = Math.random() * CW;
+                const cy = Math.random() * CH;
+                this.particles.push(new Particle(cx, cy));
+            }
+            return;
+        }
+
         if (this.state === 'swapping' && this.board.isSettled()) {
             const m = this.board.matches();
             if (m.length > 0) {
+                this.confirmSound.currentTime = 0;
+                this.confirmSound.play();
                 this.score += m.length * 10;
                 document.getElementById('score-val').textContent = this.score;
+                this.countMatched(m);
                 this.board.mark(m);
                 this.spawnParticles(m);
                 this.state = 'removing';
             } else {
+                this.errorSound.currentTime = 0;
+                this.errorSound.play();
                 const s = this.lastSwap;
                 this.board.swap(s.r1, s.c1, s.r2, s.c2);
                 this.lastSwap = null;
@@ -366,6 +454,8 @@ class Game {
         if (this.state === 'returning' && this.board.isSettled()) {
             this.lastSwap = null;
             this.state = 'idle';
+            this.checkLevelComplete();
+            if (this.state === 'idle' && !this.board.hasValidMove()) this.resetLevel();
         }
 
         if (this.state === 'removing' && this.board.allAnimDone()) {
@@ -377,13 +467,18 @@ class Game {
         if (this.state === 'dropping' && this.board.isSettled()) {
             const m = this.board.matches();
             if (m.length > 0) {
+                this.confirmSound.currentTime = 0;
+                this.confirmSound.play();
                 this.score += m.length * 10;
                 document.getElementById('score-val').textContent = this.score;
+                this.countMatched(m);
                 this.board.mark(m);
                 this.spawnParticles(m);
                 this.state = 'removing';
             } else {
                 this.state = 'idle';
+                this.checkLevelComplete();
+                if (this.state === 'idle' && !this.board.hasValidMove()) this.resetLevel();
             }
         }
     }
@@ -393,13 +488,14 @@ class Game {
         ctx.fillStyle = '#2a2a3e';
         ctx.fillRect(0, 0, CW, CH);
 
-        if (this.board) this.board.draw(ctx);
+        if (this.board && this.state !== 'victory') this.board.draw(ctx);
 
+        const pImg = this.state === 'victory' ? this.particleYellow : this.particleImg;
         for (const p of this.particles) {
-            p.draw(ctx, this.particleImg);
+            p.draw(ctx, pImg);
         }
 
-        if (this.sel) {
+        if (this.sel && this.state !== 'victory') {
             const p = this.board.get(this.sel.r, this.sel.c);
             if (p && p.alive) {
                 ctx.strokeStyle = '#f0c040';
@@ -409,6 +505,26 @@ class Game {
                 ctx.strokeRect(OX + p.x + 1, OY + p.y + 1, CELL - 2, CELL - 2);
                 ctx.shadowBlur = 0;
             }
+        }
+
+        if (this.messageText) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(0,0,0,0.6)';
+            ctx.fillRect(0, 0, CW, CH);
+            ctx.fillStyle = '#FFD700';
+            ctx.font = 'bold 32px Segoe UI, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.shadowColor = '#FFD700';
+            ctx.shadowBlur = 20;
+            ctx.fillText(this.messageText, CW / 2, CH / 2 - 20);
+            ctx.shadowBlur = 0;
+            if (this.state === 'victory') {
+                ctx.fillStyle = '#ccc';
+                ctx.font = '16px Segoe UI, sans-serif';
+                ctx.fillText('Нажмите, чтобы начать заново', CW / 2, CH / 2 + 30);
+            }
+            ctx.restore();
         }
     }
 

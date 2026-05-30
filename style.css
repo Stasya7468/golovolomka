@@ -31,17 +31,45 @@ body {
 }
 
 h1 {
-    font-size: 24px;
+    font-size: 22px;
     font-weight: 300;
     letter-spacing: 2px;
     text-transform: uppercase;
     color: #e0e0e0;
 }
 
+#level-info {
+    font-size: 15px;
+    color: #8cf;
+    font-weight: 500;
+}
+
 #score {
     font-size: 18px;
     color: #f0c040;
     font-weight: 600;
+}
+
+#goals {
+    display: flex;
+    gap: 12px;
+    width: 480px;
+    justify-content: center;
+    padding: 0 8px;
+}
+
+.goal {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    color: #ccc;
+}
+
+.goal-img {
+    width: 20px;
+    height: 20px;
+    image-rendering: auto;
 }
 
 #canvas {
