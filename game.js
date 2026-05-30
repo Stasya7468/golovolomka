@@ -296,7 +296,6 @@ class Game {
         this.canvas.width = CW;
         this.canvas.height = CH;
         this.score = 0;
-        this.state = 'load';
         this.sel = null;
         this.lastSwap = null;
         this.images = [];
@@ -305,97 +304,260 @@ class Game {
         this.particleImg = null;
         this.particleYellow = null;
         this.level = 1;
-        this.score = 0;
-        this.sel = null;
         this.messageText = '';
         this.messageTimer = 0;
+        this.state = 'idle';
+        this.collected = {};
+        this.assetUrls = [];
+        this.audioCtx = null;
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) this.audioCtx = new Ctx();
+        } catch (_) {}
+        this.confirmSound = new Audio('assets/confirmation_001.ogg');
+        this.confirmSound.preload = 'auto';
+        this.levelCompleteSound = new Audio('assets/switch_004.ogg');
+        this.levelCompleteSound.preload = 'auto';
+        this.victorySound = new Audio('assets/jingles_PIZZI10.ogg');
+        this.victorySound.preload = 'auto';
+        this.pieceSound = new Audio('assets/glass_005.ogg');
+        this.pieceSound.preload = 'auto';
+    }
+
+    playSound(audio, fallback) {
+        if (!audio) {
+            fallback?.();
             return;
         }
-        if (this.state !== 'idle' && this.state !== 'selected') return;
-        const rect = this.canvas.getBoundingClientRect();
-        const sx = (e.clientX - rect.left) * (CW / rect.width);
-        const sy = (e.clientY - rect.top) * (CH / rect.height);
-        const c = Math.floor((sx - OX) / CELL);
-        const r = Math.floor((sy - OY) / CELL);
-        if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
-        if (!this.board.get(r, c) || !this.board.get(r, c).alive) return;
-
-        this.clickSound.currentTime = 0;
-        this.clickSound.play();
-
-        if (this.sel === null) {
-            this.sel = { r, c };
-            this.state = 'selected';
-        } else {
-            const sr = this.sel.r;
-            const sc = this.sel.c;
-            if (r === sr && c === sc) {
-                this.sel = null;
-                this.state = 'idle';
-                return;
-            }
-            if (Math.abs(r - sr) + Math.abs(c - sc) === 1) {
-                this.lastSwap = { r1: sr, c1: sc, r2: r, c2: c };
-                this.board.swap(sr, sc, r, c);
-                this.state = 'swapping';
-                this.sel = null;
-            } else {
-                this.sel = { r, c };
-            }
+        audio.currentTime = 0;
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+            p.catch(() => fallback?.());
         }
+    }
+
+    ensureAudio() {
+        if (this.audioCtx && this.audioCtx.state === 'suspended') {
+            this.audioCtx.resume().catch(() => {});
+        }
+    }
+
+    playTone(freq, duration, type = 'sine') {
+        if (!this.audioCtx) return;
+        const t0 = this.audioCtx.currentTime;
+        const osc = this.audioCtx.createOscillator();
+        const gain = this.audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.12, t0);
+        gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+        osc.connect(gain);
+        gain.connect(this.audioCtx.destination);
+        osc.start(t0);
+        osc.stop(t0 + duration);
+    }
+
+    playConfirm() {
+        this.ensureAudio();
+        this.playTone(523, 0.08);
+    }
+
+    playError() {
+        this.ensureAudio();
+        this.playTone(180, 0.12, 'square');
+    }
+
+    playLevelComplete() {
+        this.ensureAudio();
+        this.playSound(this.levelCompleteSound);
+    }
+
+    playVictory() {
+        this.ensureAudio();
+        this.playSound(this.victorySound);
+    }
+
+    playPieceClick() {
+        this.ensureAudio();
+        this.playSound(this.pieceSound);
+    }
+
+    load(assets) {
+        this.assetUrls = assets.slice();
+        let loaded = 0;
+        const check = () => {
+            loaded++;
+            if (loaded === TYPES + 2) this.start();
+        };
+        this.particleImg = new Image();
+        this.particleImg.src = 'assets/particleWhite_7.png';
+        this.particleImg.onload = check;
+        this.particleYellow = new Image();
+        this.particleYellow.src = 'assets/particleYellow_3.png';
+        this.particleYellow.onload = check;
+        for (let i = 0; i < TYPES; i++) {
+            const img = new Image();
+            img.src = assets[i];
+            img.onload = check;
+            this.images.push(img);
+        }
+    }
+
+    initLevel() {
+        this.score = 0;
+        document.getElementById('score-val').textContent = '0';
+        this.collected = {};
+        const goals = LEVEL_GOALS[this.level].pieces;
+        for (const t of Object.keys(goals)) {
+            this.collected[Number(t)] = 0;
+        }
+        this.buildGoalUI(goals);
+        document.getElementById('level-val').textContent = this.level;
+    }
+
+    buildGoalUI(goals) {
+        const container = document.getElementById('goals');
+        container.innerHTML = '';
+        for (const [typeStr, need] of Object.entries(goals)) {
+            const type = Number(typeStr);
+            const div = document.createElement('div');
+            div.className = 'goal';
+            div.dataset.type = type;
+            const img = document.createElement('img');
+            img.className = 'goal-img';
+            img.src = this.assetUrls[type];
+            const span = document.createElement('span');
+            span.className = 'goal-count';
+            span.textContent = `0 / ${need}`;
+            div.appendChild(img);
+            div.appendChild(span);
+            container.appendChild(div);
+        }
+    }
+
+    updateGoalUI() {
+        const goals = LEVEL_GOALS[this.level].pieces;
+        document.querySelectorAll('#goals .goal').forEach((el) => {
+            const type = Number(el.dataset.type);
+            const span = el.querySelector('.goal-count');
+            const need = goals[type];
+            const have = this.collected[type] || 0;
+            span.textContent = `${have} / ${need}`;
+        });
     }
 
     countMatched(matches) {
         const goals = LEVEL_GOALS[this.level].pieces;
         for (const { r, c } of matches) {
-            const type = this.board.grid[r][c].type;
-            if (goals.hasOwnProperty(type) && (this.collected[type] || 0) < goals[type]) {
-                this.collected[type] = (this.collected[type] || 0) + 1;
-            }
+            const p = this.board.get(r, c);
+            if (!p) continue;
+            const t = p.type;
+            if (this.collected[t] === undefined) continue;
+            const need = goals[t];
+            if (this.collected[t] >= need) continue;
+            this.collected[t]++;
         }
         this.updateGoalUI();
     }
 
     checkLevelComplete() {
         const goals = LEVEL_GOALS[this.level].pieces;
-        for (const type of Object.keys(goals).map(Number)) {
-            if ((this.collected[type] || 0) < goals[type]) return;
+        for (const [typeStr, need] of Object.entries(goals)) {
+            if ((this.collected[Number(typeStr)] || 0) < need) return;
         }
         this.state = 'level-complete';
-        this.switchSound.currentTime = 0;
-        this.switchSound.play();
-        this.messageText = 'Уровень ' + this.level + ' пройден!';
-        this.messageTimer = 90;
-    }
-
-    resetLevel() {
-        this.board = new Board(this.images);
-        this.board.create();
-        this.initLevel();
-        this.sel = null;
-        this.state = 'idle';
+        this.messageText = `Уровень ${this.level} пройден!`;
+        this.messageTimer = 120;
+        this.playLevelComplete();
     }
 
     nextLevel() {
+        this.messageText = '';
         this.level++;
-        this.collected = {};
-        this.sel = null;
-        this.particles = [];
-        if (this.level > 3) {
+        if (this.level >= LEVEL_GOALS.length || !LEVEL_GOALS[this.level]) {
             this.state = 'victory';
-            this.jingleSound.currentTime = 0;
-            this.jingleSound.play();
             this.messageText = 'Поздравляем! Ты молодец!';
-            this.messageTimer = -1;
+            this.playVictory();
             return;
         }
-        this.messageText = '';
-        this.score = 0;
-        document.getElementById('score-val').textContent = '0';
+        this.initLevel();
+        this.board.create();
+        this.state = 'idle';
+        this.sel = null;
+    }
+
+    resetLevel() {
+        this.board.create();
+        this.state = 'idle';
+        this.sel = null;
+        this.lastSwap = null;
+    }
+
+    click(e) {
+        this.ensureAudio();
+        if (this.state === 'victory') {
+            this.level = 1;
+            this.score = 0;
+            document.getElementById('score-val').textContent = '0';
+            this.particles = [];
+            this.messageText = '';
+            this.initLevel();
+            this.board.create();
+            this.state = 'idle';
+            this.sel = null;
+            return;
+        }
+        if (this.state !== 'idle') return;
+
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = this.canvas.width / rect.width;
+        const scaleY = this.canvas.height / rect.height;
+        const x = (e.clientX - rect.left) * scaleX;
+        const y = (e.clientY - rect.top) * scaleY;
+        const c = Math.floor((x - OX) / CELL);
+        const r = Math.floor((y - OY) / CELL);
+        if (r < 0 || r >= ROWS || c < 0 || c >= COLS) {
+            this.sel = null;
+            return;
+        }
+
+        const piece = this.board.get(r, c);
+        if (!piece || !piece.alive) {
+            this.sel = null;
+            return;
+        }
+
+        this.playPieceClick();
+
+        if (!this.sel) {
+            this.sel = { r, c };
+            return;
+        }
+        if (this.sel.r === r && this.sel.c === c) {
+            this.sel = null;
+            return;
+        }
+        const dr = Math.abs(this.sel.r - r);
+        const dc = Math.abs(this.sel.c - c);
+        if (dr + dc !== 1) {
+            this.sel = { r, c };
+            return;
+        }
+
+        const r1 = this.sel.r;
+        const c1 = this.sel.c;
+        this.board.swap(r1, c1, r, c);
+        this.lastSwap = { r1, c1, r2: r, c2: c };
+        this.state = 'swapping';
+        this.sel = null;
+    }
+
+    start() {
         this.board = new Board(this.images);
         this.board.create();
         this.initLevel();
-        this.state = 'idle';
+        this.loop();
+        this.canvas.addEventListener('click', (e) => this.click(e));
     }
 
     spawnParticles(matches) {
@@ -433,8 +595,7 @@ class Game {
         if (this.state === 'swapping' && this.board.isSettled()) {
             const m = this.board.matches();
             if (m.length > 0) {
-                this.confirmSound.currentTime = 0;
-                this.confirmSound.play();
+                this.playConfirm();
                 this.score += m.length * 10;
                 document.getElementById('score-val').textContent = this.score;
                 this.countMatched(m);
@@ -442,8 +603,7 @@ class Game {
                 this.spawnParticles(m);
                 this.state = 'removing';
             } else {
-                this.errorSound.currentTime = 0;
-                this.errorSound.play();
+                this.playError();
                 const s = this.lastSwap;
                 this.board.swap(s.r1, s.c1, s.r2, s.c2);
                 this.lastSwap = null;
@@ -467,8 +627,7 @@ class Game {
         if (this.state === 'dropping' && this.board.isSettled()) {
             const m = this.board.matches();
             if (m.length > 0) {
-                this.confirmSound.currentTime = 0;
-                this.confirmSound.play();
+                this.playConfirm();
                 this.score += m.length * 10;
                 document.getElementById('score-val').textContent = this.score;
                 this.countMatched(m);
