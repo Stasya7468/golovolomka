@@ -51,18 +51,34 @@ class Piece {
         return this.x === this.tx && this.y === this.ty;
     }
 
-    draw(ctx, img) {
+    draw(ctx, img, selected = false) {
         if (!this.alive) return;
         ctx.save();
         ctx.globalAlpha = this.alpha;
         const s = CELL * this.scale;
         const d = (CELL - s) / 2;
+        const px = OX + this.x + d;
+        const py = OY + this.y + d;
+
+        if (selected) {
+            ctx.save();
+            ctx.filter = 'brightness(0) invert(1)';
+            const outline = 2;
+            for (let ox = -outline; ox <= outline; ox++) {
+                for (let oy = -outline; oy <= outline; oy++) {
+                    if (ox === 0 && oy === 0) continue;
+                    ctx.drawImage(img, px + ox, py + oy, s, s);
+                }
+            }
+            ctx.restore();
+        }
+
         if (this.matched) {
             ctx.shadowColor = COLORS[this.type];
             ctx.shadowBlur = 40 * this.alpha;
             ctx.globalCompositeOperation = 'lighter';
         }
-        ctx.drawImage(img, OX + this.x + d, OY + this.y + d, s, s);
+        ctx.drawImage(img, px, py, s, s);
         ctx.restore();
     }
 }
@@ -258,7 +274,7 @@ class Board {
         }
     }
 
-    draw(ctx) {
+    draw(ctx, sel) {
         ctx.fillStyle = 'rgba(255,255,255,0.05)';
         for (let r = 0; r < ROWS; r++) {
             for (let c = 0; c < COLS; c++) {
@@ -282,7 +298,9 @@ class Board {
         for (let r = 0; r < ROWS; r++) {
             for (let c = 0; c < COLS; c++) {
                 if (this.grid[r][c]) {
-                    this.grid[r][c].draw(ctx, this.images[this.grid[r][c].type]);
+                    const piece = this.grid[r][c];
+                    const selected = sel && sel.r === r && sel.c === c;
+                    piece.draw(ctx, this.images[piece.type], selected);
                 }
             }
         }
@@ -309,6 +327,7 @@ class Game {
         this.state = 'idle';
         this.collected = {};
         this.assetUrls = [];
+        this.gameStarted = false;
         this.audioCtx = null;
         try {
             const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -322,6 +341,11 @@ class Game {
         this.victorySound.preload = 'auto';
         this.pieceSound = new Audio('assets/glass_005.ogg');
         this.pieceSound.preload = 'auto';
+        this.btnDefault = null;
+        this.btnSelected = null;
+        this.mouseX = 0;
+        this.mouseY = 0;
+        this.btnRect = { x: (CW - 200) / 2, y: CH / 2 + 30, w: 200, h: 60 };
     }
 
     playSound(audio, fallback) {
@@ -387,7 +411,7 @@ class Game {
         let loaded = 0;
         const check = () => {
             loaded++;
-            if (loaded === TYPES + 2) this.start();
+            if (loaded === TYPES + 4) this.startMenu();
         };
         this.particleImg = new Image();
         this.particleImg.src = 'assets/particleWhite_7.png';
@@ -395,6 +419,12 @@ class Game {
         this.particleYellow = new Image();
         this.particleYellow.src = 'assets/particleYellow_3.png';
         this.particleYellow.onload = check;
+        this.btnDefault = new Image();
+        this.btnDefault.src = 'assets/buttonDefault.png';
+        this.btnDefault.onload = check;
+        this.btnSelected = new Image();
+        this.btnSelected.src = 'assets/buttonSelected.png';
+        this.btnSelected.onload = check;
         for (let i = 0; i < TYPES; i++) {
             const img = new Image();
             img.src = assets[i];
@@ -495,25 +525,34 @@ class Game {
 
     click(e) {
         this.ensureAudio();
-        if (this.state === 'victory') {
-            this.level = 1;
-            this.score = 0;
-            document.getElementById('score-val').textContent = '0';
-            this.particles = [];
-            this.messageText = '';
-            this.initLevel();
-            this.board.create();
-            this.state = 'idle';
-            this.sel = null;
-            return;
-        }
-        if (this.state !== 'idle') return;
-
         const rect = this.canvas.getBoundingClientRect();
         const scaleX = this.canvas.width / rect.width;
         const scaleY = this.canvas.height / rect.height;
         const x = (e.clientX - rect.left) * scaleX;
         const y = (e.clientY - rect.top) * scaleY;
+
+        const bx = this.btnRect.x;
+        const by = this.btnRect.y;
+        const bw = this.btnRect.w;
+        const bh = this.btnRect.h;
+        const inBtn = x >= bx && x <= bx + bw && y >= by && y <= by + bh;
+
+        if (this.state === 'start' || this.state === 'victory') {
+            if (inBtn) {
+                this.level = this.state === 'victory' ? 1 : this.level;
+                this.score = 0;
+                this.particles = [];
+                this.messageText = '';
+                document.getElementById('score-val').textContent = '0';
+                this.initLevel();
+                this.board = new Board(this.images);
+                this.board.create();
+                this.state = 'idle';
+                this.sel = null;
+            }
+            return;
+        }
+        if (this.state !== 'idle') return;
         const c = Math.floor((x - OX) / CELL);
         const r = Math.floor((y - OY) / CELL);
         if (r < 0 || r >= ROWS || c < 0 || c >= COLS) {
@@ -552,12 +591,27 @@ class Game {
         this.sel = null;
     }
 
-    start() {
+    startMenu() {
+        this.state = 'start';
         this.board = new Board(this.images);
         this.board.create();
         this.initLevel();
-        this.loop();
+        this.canvas.addEventListener('mousemove', (e) => {
+            const rect = this.canvas.getBoundingClientRect();
+            const scaleX = this.canvas.width / rect.width;
+            const scaleY = this.canvas.height / rect.height;
+            this.mouseX = (e.clientX - rect.left) * scaleX;
+            this.mouseY = (e.clientY - rect.top) * scaleY;
+        });
         this.canvas.addEventListener('click', (e) => this.click(e));
+        this.loop();
+    }
+
+    start() {
+        this.state = 'idle';
+        this.board = new Board(this.images);
+        this.board.create();
+        this.initLevel();
     }
 
     spawnParticles(matches) {
@@ -647,23 +701,28 @@ class Game {
         ctx.fillStyle = '#2a2a3e';
         ctx.fillRect(0, 0, CW, CH);
 
-        if (this.board && this.state !== 'victory') this.board.draw(ctx);
+        if (this.state === 'start') {
+            ctx.fillStyle = 'rgba(0,0,0,0.45)';
+            ctx.fillRect(0, 0, CW, CH);
+            const bx = this.btnRect.x;
+            const by = this.btnRect.y;
+            const bw = this.btnRect.w;
+            const bh = this.btnRect.h;
+            const hover = this.mouseX >= bx && this.mouseX <= bx + bw && this.mouseY >= by && this.mouseY <= by + bh;
+            ctx.drawImage(hover ? this.btnSelected : this.btnDefault, bx, by, bw, bh);
+            ctx.fillStyle = '#000';
+            ctx.font = 'bold 20px Segoe UI, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('Start', bx + bw / 2, by + bh / 2);
+            return;
+        }
+
+        if (this.board && this.state !== 'victory') this.board.draw(ctx, this.sel);
 
         const pImg = this.state === 'victory' ? this.particleYellow : this.particleImg;
         for (const p of this.particles) {
             p.draw(ctx, pImg);
-        }
-
-        if (this.sel && this.state !== 'victory') {
-            const p = this.board.get(this.sel.r, this.sel.c);
-            if (p && p.alive) {
-                ctx.strokeStyle = '#f0c040';
-                ctx.lineWidth = 2.5;
-                ctx.shadowColor = '#f0c040';
-                ctx.shadowBlur = 8;
-                ctx.strokeRect(OX + p.x + 1, OY + p.y + 1, CELL - 2, CELL - 2);
-                ctx.shadowBlur = 0;
-            }
         }
 
         if (this.messageText) {
@@ -679,9 +738,15 @@ class Game {
             ctx.fillText(this.messageText, CW / 2, CH / 2 - 20);
             ctx.shadowBlur = 0;
             if (this.state === 'victory') {
-                ctx.fillStyle = '#ccc';
-                ctx.font = '16px Segoe UI, sans-serif';
-                ctx.fillText('Нажмите, чтобы начать заново', CW / 2, CH / 2 + 30);
+                const bx = this.btnRect.x;
+                const by = this.btnRect.y;
+                const bw = this.btnRect.w;
+                const bh = this.btnRect.h;
+                const hover = this.mouseX >= bx && this.mouseX <= bx + bw && this.mouseY >= by && this.mouseY <= by + bh;
+                ctx.drawImage(hover ? this.btnSelected : this.btnDefault, bx, by, bw, bh);
+                ctx.fillStyle = '#000';
+                ctx.font = 'bold 20px Segoe UI, sans-serif';
+                ctx.fillText('Начать заново', bx + bw / 2, by + bh / 2);
             }
             ctx.restore();
         }

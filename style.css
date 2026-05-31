@@ -13,6 +13,7 @@ body {
     font-family: 'Segoe UI', Tahoma, sans-serif;
     color: #fff;
     user-select: none;
+    cursor: url('assets/cursor.png') 0 0, auto;
 }
 
 #wrapper {
@@ -75,7 +76,7 @@ h1 {
 #canvas {
     border-radius: 8px;
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
-    cursor: pointer;
+    cursor: url('assets/cursor-hand.png') 8 4, pointer;
     background: #2a2a3e;
 }
 
